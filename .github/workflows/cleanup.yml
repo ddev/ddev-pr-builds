@@ -1,0 +1,34 @@
+name: Delete releases of closed PRs
+# ddev/ddev publishes each PR build here as the pr-<number> release. Release
+# assets never expire, so this deletes a release, and its tag, once its PR has
+# been closed for KEEP_DAYS days.
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_REPO: ddev/ddev
+      KEEP_DAYS: 14
+    steps:
+      - name: Delete releases of PRs closed more than KEEP_DAYS days ago
+        run: |
+          set -o errexit -o nounset -o pipefail
+          cutoff=$(date -u -d "-${KEEP_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)
+          gh release list -R "${GITHUB_REPOSITORY}" --limit 1000 --json tagName \
+            --jq '.[].tagName | select(test("^pr-[0-9]+$"))' >tags.txt
+          while read -r tag; do
+            pr=${tag#pr-}
+            closed_at=$(gh api "repos/${SOURCE_REPO}/pulls/${pr}" --jq '.closed_at // ""')
+            if [ -n "${closed_at}" ] && [[ "${closed_at}" < "${cutoff}" ]]; then
+              echo "Deleting ${tag}: PR ${SOURCE_REPO}#${pr} closed at ${closed_at}"
+              gh release delete "${tag}" -R "${GITHUB_REPOSITORY}" --cleanup-tag --yes
+            fi
+          done <tags.txt
